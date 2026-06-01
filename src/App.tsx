@@ -1,7 +1,10 @@
 import {
   Copy,
+  Crosshair,
   ImagePlus,
   Layers,
+  Maximize2,
+  Move,
   Printer,
   RotateCcw,
   Trash2,
@@ -19,14 +22,21 @@ import {
 import './App.css'
 
 type CardImage = {
+  fitMode: FitMode
   id: string
   name: string
   opacity: number
+  offsetX: number
+  offsetY: number
+  scale: number
   url: string
 }
 
 type Orientation = 'portrait' | 'landscape'
 type FitMode = 'cover' | 'contain'
+type CardUpdate = Partial<
+  Pick<CardImage, 'fitMode' | 'offsetX' | 'offsetY' | 'opacity' | 'scale'>
+>
 
 const A4 = {
   portrait: { width: 210, height: 297 },
@@ -52,12 +62,17 @@ function App() {
   const [cutLines, setCutLines] = useState(true)
   const [transparentAdd, setTransparentAdd] = useState(false)
   const [imageOpacity, setImageOpacity] = useState(55)
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null)
   const cardsRef = useRef<CardImage[]>([])
 
   const page = A4[orientation]
   const columns = Math.max(1, Math.floor(page.width / cardSizeMm))
   const rows = Math.max(1, Math.floor(page.height / cardSizeMm))
   const cardsPerPage = columns * rows
+  const selectedCard = useMemo(
+    () => cards.find((card) => card.id === selectedCardId) ?? null,
+    [cards, selectedCardId],
+  )
   const pages = useMemo(
     () => (cards.length ? chunk(cards, cardsPerPage) : [[]]),
     [cards, cardsPerPage],
@@ -95,15 +110,51 @@ function App() {
       return
     }
 
-    setCards((current) => [
-      ...current,
-      ...imageFiles.map((file) => ({
-        id: `${file.name}-${file.lastModified}-${crypto.randomUUID()}`,
-        name: file.name,
-        opacity: transparentAdd ? imageOpacity / 100 : 1,
-        url: URL.createObjectURL(file),
+    const newCards = imageFiles.map((file) => ({
+      fitMode,
+      id: `${file.name}-${file.lastModified}-${crypto.randomUUID()}`,
+      name: file.name,
+      offsetX: 0,
+      offsetY: 0,
+      opacity: transparentAdd ? imageOpacity / 100 : 1,
+      scale: 100,
+      url: URL.createObjectURL(file),
+    }))
+
+    setCards((current) => [...current, ...newCards])
+    setSelectedCardId(newCards[0]?.id ?? null)
+  }
+
+  const updateCard = (id: string, updates: CardUpdate) => {
+    setCards((current) =>
+      current.map((card) =>
+        card.id === id
+          ? {
+              ...card,
+              ...updates,
+            }
+          : card,
+      ),
+    )
+  }
+
+  const resetCardCrop = (id: string) => {
+    updateCard(id, {
+      fitMode,
+      offsetX: 0,
+      offsetY: 0,
+      scale: 100,
+    })
+  }
+
+  const setAllCardsFitMode = (nextFitMode: FitMode) => {
+    setFitMode(nextFitMode)
+    setCards((current) =>
+      current.map((card) => ({
+        ...card,
+        fitMode: nextFitMode,
       })),
-    ])
+    )
   }
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -127,17 +178,24 @@ function App() {
       }
       return remaining
     })
+
+    if (selectedCardId === id) {
+      setSelectedCardId(null)
+    }
   }
 
   const duplicateCard = (card: CardImage) => {
+    const duplicateId = `${card.id}-copy-${crypto.randomUUID()}`
+
     setCards((current) => [
       ...current,
       {
         ...card,
-        id: `${card.id}-copy-${crypto.randomUUID()}`,
+        id: duplicateId,
         name: `${card.name} copy`,
       },
     ])
+    setSelectedCardId(duplicateId)
   }
 
   const clearCards = () => {
@@ -146,6 +204,7 @@ function App() {
       urls.forEach((url) => URL.revokeObjectURL(url))
       return []
     })
+    setSelectedCardId(null)
   }
 
   const updateCardSize = (value: number) => {
@@ -224,9 +283,10 @@ function App() {
                 cardSizeMm={cardSizeMm}
                 columns={columns}
                 cutLines={cutLines}
-                fitMode={fitMode}
+                onSelectCard={setSelectedCardId}
                 pageNumber={index + 1}
                 pageSize={page}
+                selectedCardId={selectedCardId}
               />
             ))}
           </div>
@@ -303,14 +363,14 @@ function App() {
                 <button
                   type="button"
                   className={fitMode === 'cover' ? 'selected' : ''}
-                  onClick={() => setFitMode('cover')}
+                  onClick={() => setAllCardsFitMode('cover')}
                 >
                   トリミング
                 </button>
                 <button
                   type="button"
                   className={fitMode === 'contain' ? 'selected' : ''}
-                  onClick={() => setFitMode('contain')}
+                  onClick={() => setAllCardsFitMode('contain')}
                 >
                   全体
                 </button>
@@ -367,6 +427,193 @@ function App() {
             </label>
           </section>
 
+          <section className="panelSection selectedEditor">
+            <div className="sectionTitle">
+              <Crosshair size={18} aria-hidden="true" />
+              <h2>選択画像の調整</h2>
+            </div>
+
+            {selectedCard ? (
+              <>
+                <div className="selectedCardSummary">
+                  <img src={selectedCard.url} alt="" />
+                  <div>
+                    <strong>{selectedCard.name}</strong>
+                    <span>
+                      拡大 {selectedCard.scale}% / 位置 {selectedCard.offsetX},{' '}
+                      {selectedCard.offsetY}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="controlGroup">
+                  <span>トリミング</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={selectedCard.fitMode === 'cover' ? 'selected' : ''}
+                      onClick={() =>
+                        updateCard(selectedCard.id, { fitMode: 'cover' })
+                      }
+                    >
+                      トリミング
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        selectedCard.fitMode === 'contain' ? 'selected' : ''
+                      }
+                      onClick={() =>
+                        updateCard(selectedCard.id, { fitMode: 'contain' })
+                      }
+                    >
+                      全体
+                    </button>
+                  </div>
+                </div>
+
+                <label className="controlGroup">
+                  <span>
+                    <Maximize2 size={14} aria-hidden="true" />
+                    画像サイズ
+                  </span>
+                  <div className="numberControl">
+                    <input
+                      type="range"
+                      min="50"
+                      max="250"
+                      value={selectedCard.scale}
+                      onChange={(event) =>
+                        updateCard(selectedCard.id, {
+                          scale: clamp(Number(event.target.value), 50, 250),
+                        })
+                      }
+                    />
+                    <input
+                      type="number"
+                      min="50"
+                      max="250"
+                      value={selectedCard.scale}
+                      onChange={(event) =>
+                        updateCard(selectedCard.id, {
+                          scale: clamp(Number(event.target.value), 50, 250),
+                        })
+                      }
+                    />
+                    <small>%</small>
+                  </div>
+                </label>
+
+                <label className="controlGroup">
+                  <span>
+                    <Move size={14} aria-hidden="true" />
+                    左右位置
+                  </span>
+                  <div className="numberControl signedControl">
+                    <input
+                      type="range"
+                      min="-100"
+                      max="100"
+                      value={selectedCard.offsetX}
+                      onChange={(event) =>
+                        updateCard(selectedCard.id, {
+                          offsetX: clamp(Number(event.target.value), -100, 100),
+                        })
+                      }
+                    />
+                    <input
+                      type="number"
+                      min="-100"
+                      max="100"
+                      value={selectedCard.offsetX}
+                      onChange={(event) =>
+                        updateCard(selectedCard.id, {
+                          offsetX: clamp(Number(event.target.value), -100, 100),
+                        })
+                      }
+                    />
+                    <small>%</small>
+                  </div>
+                </label>
+
+                <label className="controlGroup">
+                  <span>
+                    <Move size={14} aria-hidden="true" />
+                    上下位置
+                  </span>
+                  <div className="numberControl signedControl">
+                    <input
+                      type="range"
+                      min="-100"
+                      max="100"
+                      value={selectedCard.offsetY}
+                      onChange={(event) =>
+                        updateCard(selectedCard.id, {
+                          offsetY: clamp(Number(event.target.value), -100, 100),
+                        })
+                      }
+                    />
+                    <input
+                      type="number"
+                      min="-100"
+                      max="100"
+                      value={selectedCard.offsetY}
+                      onChange={(event) =>
+                        updateCard(selectedCard.id, {
+                          offsetY: clamp(Number(event.target.value), -100, 100),
+                        })
+                      }
+                    />
+                    <small>%</small>
+                  </div>
+                </label>
+
+                <label className="controlGroup">
+                  <span>透明度</span>
+                  <div className="numberControl">
+                    <input
+                      type="range"
+                      min="10"
+                      max="100"
+                      value={Math.round(selectedCard.opacity * 100)}
+                      onChange={(event) =>
+                        updateCard(selectedCard.id, {
+                          opacity: clamp(Number(event.target.value), 10, 100) / 100,
+                        })
+                      }
+                    />
+                    <input
+                      type="number"
+                      min="10"
+                      max="100"
+                      value={Math.round(selectedCard.opacity * 100)}
+                      onChange={(event) =>
+                        updateCard(selectedCard.id, {
+                          opacity: clamp(Number(event.target.value), 10, 100) / 100,
+                        })
+                      }
+                    />
+                    <small>%</small>
+                  </div>
+                </label>
+
+                <button
+                  className="resetCropButton"
+                  type="button"
+                  onClick={() => resetCardCrop(selectedCard.id)}
+                >
+                  <RotateCcw size={16} aria-hidden="true" />
+                  調整を戻す
+                </button>
+              </>
+            ) : (
+              <div className="emptyList compactEmpty">
+                <Crosshair size={24} aria-hidden="true" />
+                <span>カードを選択</span>
+              </div>
+            )}
+          </section>
+
           <section className="panelSection imageListSection">
             <div className="listHeader">
               <h2>カード一覧</h2>
@@ -376,7 +623,21 @@ function App() {
             {cards.length ? (
               <div className="imageList">
                 {cards.map((card, index) => (
-                  <div className="imageRow" key={card.id}>
+                  <div
+                    className={`imageRow ${
+                      selectedCardId === card.id ? 'selected' : ''
+                    }`}
+                    key={card.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedCardId(card.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        setSelectedCardId(card.id)
+                      }
+                    }}
+                  >
                     <img src={card.url} alt="" />
                     <div>
                       <strong>{index + 1}</strong>
@@ -384,7 +645,10 @@ function App() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => duplicateCard(card)}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        duplicateCard(card)
+                      }}
                       title="複製"
                       aria-label={`${card.name}を複製`}
                     >
@@ -392,7 +656,10 @@ function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => removeCard(card.id)}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        removeCard(card.id)
+                      }}
                       title="削除"
                       aria-label={`${card.name}を削除`}
                     >
@@ -426,9 +693,10 @@ type SheetProps = {
   cardSizeMm: number
   columns: number
   cutLines: boolean
-  fitMode: FitMode
+  onSelectCard: (id: string) => void
   pageNumber: number
   pageSize: { width: number; height: number }
+  selectedCardId: string | null
 }
 
 function PrintSheet({
@@ -436,9 +704,10 @@ function PrintSheet({
   cardSizeMm,
   columns,
   cutLines,
-  fitMode,
+  onSelectCard,
   pageNumber,
   pageSize,
+  selectedCardId,
 }: SheetProps) {
   const sheetStyle = {
     '--page-width': `${pageSize.width}mm`,
@@ -460,13 +729,24 @@ function PrintSheet({
           }}
         >
           {cards.map((card) => (
-            <div className="printCard" key={card.id}>
+            <button
+              className={`printCard ${
+                selectedCardId === card.id ? 'selected' : ''
+              }`}
+              key={card.id}
+              type="button"
+              onClick={() => onSelectCard(card.id)}
+            >
               <img
                 src={card.url}
                 alt={card.name}
-                style={{ objectFit: fitMode, opacity: card.opacity }}
+                style={{
+                  objectFit: card.fitMode,
+                  opacity: card.opacity,
+                  transform: `translate(${card.offsetX}%, ${card.offsetY}%) scale(${card.scale / 100})`,
+                }}
               />
-            </div>
+            </button>
           ))}
         </div>
         {!cards.length && (
